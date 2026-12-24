@@ -36,15 +36,41 @@ internal fun setIniKeyInSection(content: String, section: String, key: String, v
     return lines.joinToString(eol) + if (trailingEol || content.isEmpty()) eol else ""
 }
 
+/** Whether [key] has a line under `[section]`. */
+internal fun hasIniKeyInSection(content: String, section: String, key: String): Boolean {
+    val keyLine = Regex("^\\s*${Regex.escape(key)}\\s*=.*$", RegexOption.IGNORE_CASE)
+    return content.lines()
+        .dropWhile { !it.trim().equals("[$section]", ignoreCase = true) }
+        .drop(1)
+        .takeWhile { !it.trimStart().startsWith("[") }
+        .any { keyLine.matches(it) }
+}
+
+private enum class IniEncoding(val charset: Charset, val bom: ByteArray) {
+    UTF_16LE(StandardCharsets.UTF_16LE, byteArrayOf(0xFF.toByte(), 0xFE.toByte())),
+    UTF_8_BOM(StandardCharsets.UTF_8, byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())),
+    UTF_8(StandardCharsets.UTF_8, byteArrayOf()),
+    ;
+
+    companion object {
+        fun of(bytes: ByteArray): IniEncoding =
+            entries.first { bytes.size >= it.bom.size && bytes.copyOf(it.bom.size).contentEquals(it.bom) }
+    }
+}
+
 /**
  * Sets keys of one section in an ini file at a path relative to the container's
  * `drive_c/`, on every launch. The file is created when it is missing, and all
  * other lines stay as the game wrote them.
+ *
+ * [values] are enforced. [defaults] are written only while the key is missing, so
+ * a setting the game or the player saved is never replaced.
  */
 class PrefixIniKeyFix(
     private val driveCRelativePath: String,
     private val section: String,
     private val values: Map<String, String>,
+    private val defaults: (Context) -> Map<String, String> = { emptyMap() },
 ) : GameFix {
     override fun apply(
         context: Context,
@@ -57,21 +83,25 @@ class PrefixIniKeyFix(
         return runCatching {
             val current = ContainerFiles.resolve(container, "drive_c/$driveCRelativePath")
             val bytes = if (current?.isFile == true) current.readBytes() else ByteArray(0)
-            val utf16 = bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()
-            val charset: Charset = if (utf16) StandardCharsets.UTF_16LE else StandardCharsets.UTF_8
-            val original = String(bytes, if (utf16) 2 else 0, bytes.size - if (utf16) 2 else 0, charset)
+            val encoding = IniEncoding.of(bytes)
+            val bomSize = encoding.bom.size
+            val original = String(bytes, bomSize, bytes.size - bomSize, encoding.charset)
 
             var updated = original
             for ((key, value) in values) {
                 updated = setIniKeyInSection(updated, section, key, value)
+            }
+            for ((key, value) in defaults(context)) {
+                if (!hasIniKeyInSection(updated, section, key)) {
+                    updated = setIniKeyInSection(updated, section, key, value)
+                }
             }
             if (updated == original) {
                 return false
             }
 
             target.parentFile?.mkdirs()
-            val body = updated.toByteArray(charset)
-            target.writeBytes(if (utf16) byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + body else body)
+            target.writeBytes(encoding.bom + updated.toByteArray(encoding.charset))
             Timber.tag("GameFixes").i("Updated '${target.absolutePath}' for game $gameId")
             true
         }.getOrElse { error ->

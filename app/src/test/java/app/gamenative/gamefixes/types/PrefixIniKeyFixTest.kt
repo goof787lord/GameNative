@@ -108,4 +108,35 @@ class PrefixIniKeyFixTest {
             target.readBytes(),
         )
     }
+
+    @Test
+    fun apply_findsSectionAfterUtf8Bom_andKeepsBom() {
+        target.parentFile?.mkdirs()
+        val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+        target.writeBytes(bom + "[DISPLAY]\r\nrenderer_type=Vulkan\r\n".toByteArray(StandardCharsets.UTF_8))
+        assertTrue(apply())
+        assertArrayEquals(
+            bom + "[DISPLAY]\r\nrenderer_type=DirectX12\r\n".toByteArray(StandardCharsets.UTF_8),
+            target.readBytes(),
+        )
+    }
+
+    @Test
+    fun apply_writesDefaults_onlyForKeysMissingInSection() {
+        target.parentFile?.mkdirs()
+        target.writeText("[DISPLAY]\ntexture_quality=TextureQualityHigh\n[SOUND]\nshadow_type=keep\n")
+        val fix = PrefixIniKeyFix(
+            relativePath,
+            "DISPLAY",
+            mapOf("renderer_type" to "DirectX12"),
+            defaults = { mapOf("texture_quality" to "TextureQualityLow", "shadow_type" to "Low") },
+        )
+        assertTrue(fix.apply(context, "2694490", tempDir.absolutePath, "A:\\", container))
+        assertEquals(
+            "[DISPLAY]\nshadow_type=Low\nrenderer_type=DirectX12\ntexture_quality=TextureQualityHigh\n" +
+                "[SOUND]\nshadow_type=keep\n",
+            target.readText(StandardCharsets.UTF_8),
+        )
+        assertFalse(fix.apply(context, "2694490", tempDir.absolutePath, "A:\\", container))
+    }
 }

@@ -49,3 +49,36 @@ class KeyedWineEnvVarFix(
     override val gameId: String,
     envVarsToSet: Map<String, String>,
 ) : KeyedGameFix, GameFix by WineEnvVarFix(envVarsToSet)
+
+/**
+ * Removes env vars that still hold the given value, such as an app default that
+ * older containers saved. A var with any other value is the user's and stays.
+ */
+class RemoveWineEnvVarFix(
+    private val envVarsToRemove: Map<String, String>,
+) : GameFix {
+    override fun apply(
+        context: Context,
+        gameId: String,
+        installPath: String,
+        installPathWindows: String,
+        container: Container,
+    ): Boolean {
+        return try {
+            val envVars = EnvVars(container.envVars)
+            val stale = envVarsToRemove.filter { (name, value) -> envVars.has(name) && envVars.get(name) == value }
+            if (stale.isEmpty()) {
+                return true
+            }
+
+            stale.keys.forEach { envVars.remove(it) }
+            container.envVars = envVars.toString()
+            container.saveData()
+            Timber.tag("GameFixes").i("Removed env vars '$stale' for game $gameId")
+            true
+        } catch (e: Exception) {
+            Timber.tag("GameFixes").e(e, "Failed to remove env vars '$envVarsToRemove' for game $gameId")
+            false
+        }
+    }
+}
