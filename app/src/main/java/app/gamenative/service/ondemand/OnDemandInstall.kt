@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -86,6 +87,9 @@ class OnDemandInstall(
     private val giveUpAfterMs: Long = 120_000,
     private val log: (String) -> Unit = {},
 ) : AutoCloseable {
+    /** Told about the bytes of required files while they arrive. */
+    @Volatile private var onRequiredBytes: ((Long) -> Unit)? = null
+
     private class Entry(val depot: OnDemandDepot, val data: FileData)
 
     private val root = root.canonicalFile
@@ -107,11 +111,13 @@ class OnDemandInstall(
     /**
      * Creates or updates the install. Files the game needs at once are downloaded or checked, the others become
      * placeholders. Data that is already there and still current stays. [previous] is the installed build, by depot id.
+     * Data files of a download without a recorded build are dropped: they may be incomplete, and checking them all
+     * can take longer than loading the few that are needed.
      */
     fun install(
         previous: Map<Int, DepotManifest>,
         verifyAll: Boolean,
-        onBytes: (depotId: Int, bytes: Long) -> Unit,
+        onBytes: (Long) -> Unit,
         isCancelled: () -> Boolean,
     ) {
         val old = previous.values.flatMap { it.files }.mapNotNull { file -> relativeName(file.fileName)?.let { it to file } }.toMap()
@@ -121,25 +127,34 @@ class OnDemandInstall(
             }
         }
 
-        val jobs = mutableListOf<Future<*>>()
+        // The placeholders come first: they free the space that a full download may have left without room.
         for ((name, entry) in entries) {
+            if (!isOnDemand(name)) continue
             if (isCancelled()) throw CancellationException("cancelled")
             val file = File(root, name)
-            if (isOnDemand(name)) {
-                if (!keepsData(file, entry.data, old[name], verifyAll)) Placeholder.create(file, entry.data.totalSize)
-            } else {
-                jobs += filePool.submit {
-                    if (isCancelled()) throw CancellationException("cancelled")
-                    if (!isComplete(file, entry.data) || !hasHash(file, entry.data.fileHash)) {
-                        Placeholder.create(file, entry.data.totalSize)
-                        if (!fetch(name, isCancelled)) throw IOException("Could not download $name")
-                    }
-                    onBytes(entry.depot.id, entry.data.totalSize)
+            if (!keepsData(file, entry.data, old[name], verifyAll)) Placeholder.create(file, entry.data.totalSize)
+        }
+
+        onRequiredBytes = onBytes
+        val kept = AtomicInteger()
+        val jobs = mutableListOf<Future<*>>()
+        for ((name, entry) in entries) {
+            if (isOnDemand(name)) continue
+            val file = File(root, name)
+            jobs += filePool.submit {
+                if (isCancelled()) throw CancellationException("cancelled")
+                if (isComplete(file, entry.data) && hasHash(file, entry.data.fileHash)) {
+                    kept.incrementAndGet()
+                    onBytes(entry.data.totalSize)
+                } else {
+                    Placeholder.create(file, entry.data.totalSize)
+                    download(file, entry, isCancelled)
                 }
             }
         }
         try {
             jobs.forEach { it.get() }
+            log("${jobs.size} nötige Dateien fertig, ${kept.get()} waren schon da")
         } catch (e: ExecutionException) {
             jobs.forEach { it.cancel(false) }
             if (isCancelled()) throw CancellationException("cancelled")
@@ -155,7 +170,8 @@ class OnDemandInstall(
     private fun keepsData(file: File, data: FileData, old: FileData?, verify: Boolean): Boolean {
         if (!file.isFile || file.length() != data.totalSize) return false
         if (Placeholder.isMarked(file)) return true
-        if (verify || old == null) return hasHash(file, data.fileHash)
+        if (old == null) return false
+        if (verify) return hasHash(file, data.fileHash)
         return old.fileHash.contentEquals(data.fileHash)
     }
 
@@ -176,7 +192,12 @@ class OnDemandInstall(
         var ok = false
         try {
             val file = File(root, name)
-            ok = if (isComplete(file, entry.data)) true else download(name, file, entry, isCancelled)
+            if (!isComplete(file, entry.data)) {
+                val start = System.nanoTime()
+                download(file, entry, isCancelled)
+                log("geladen $name ${entry.data.totalSize / 1024} KiB in ${(System.nanoTime() - start) / 1_000_000} ms")
+            }
+            ok = true
         } catch (e: IOException) {
             log("FEHLER $name: ${e.message}")
         } finally {
@@ -186,13 +207,16 @@ class OnDemandInstall(
         return ok
     }
 
-    private fun download(name: String, file: File, entry: Entry, isCancelled: () -> Boolean): Boolean {
+    private fun download(file: File, entry: Entry, isCancelled: () -> Boolean) {
         val size = entry.data.totalSize
         if (root.usableSpace < size + MIN_FREE_BYTES) throw IOException("Speicher voll, ${root.usableSpace / MIB} MiB frei")
-        val start = System.nanoTime()
+        val progress = onRequiredBytes
         FileChannel.open(file.toPath(), StandardOpenOption.WRITE).use { channel ->
             val chunks = entry.data.chunks.map { chunk ->
-                chunkPool.submit { writeFully(channel, loadChunk(entry.depot, chunk, isCancelled), chunk.offset) }
+                chunkPool.submit {
+                    writeFully(channel, loadChunk(entry.depot, chunk, isCancelled), chunk.offset)
+                    progress?.invoke(chunk.uncompressedLength.toLong())
+                }
             }
             var failure: Throwable? = null
             for (chunk in chunks) {
@@ -207,9 +231,6 @@ class OnDemandInstall(
             channel.force(false)
         }
         Placeholder.clear(file)
-        val ms = (System.nanoTime() - start) / 1_000_000
-        log("geladen $name ${size / 1024} KiB in $ms ms")
-        return true
     }
 
     private fun writeFully(channel: FileChannel, data: ByteArray, offset: Long) {

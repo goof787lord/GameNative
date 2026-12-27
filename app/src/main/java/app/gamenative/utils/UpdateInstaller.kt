@@ -6,61 +6,64 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
 import app.gamenative.BuildConfig
-import app.gamenative.service.SteamService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.concurrent.CancellationException
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 object UpdateInstaller {
-    suspend fun downloadAndInstall(
-        context: Context,
-        downloadUrl: String,
-        versionName: String,
-        onProgress: (Float) -> Unit
-    ): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val apkFileName = "gamenative-v$versionName.apk"
-            val destFile = File(context.cacheDir, apkFileName)
+    private const val FILE_PREFIX = "gamenative-poe2-"
 
-            // Extract filename from URL for fetchFileWithFallback
-            // The URL should be like: https://downloads.gamenative.app/gamenative-v0.5.3.apk
-            val fileName = downloadUrl.substringAfterLast("https://downloads.gamenative.app/")
+    private val http = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
 
-            Timber.i("Downloading update: $fileName from URL: $downloadUrl")
-            Timber.i("Saving to: ${destFile.absolutePath}")
-
-            // Use the existing fetchFileWithFallback method which handles fallback URLs
-            SteamService.fetchFileWithFallback(
-                fileName = fileName,
-                dest = destFile,
-                context = context,
-                onProgress = onProgress
-            )
-
-            // Verify the file exists and has content
-            if (!destFile.exists()) {
-                Timber.e("Downloaded file does not exist: ${destFile.absolutePath}")
-                return@withContext false
+    suspend fun downloadAndInstall(context: Context, update: UpdateInfo, onProgress: (Float) -> Unit): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                context.cacheDir.listFiles { file -> file.name.startsWith(FILE_PREFIX) }?.forEach { it.delete() }
+                val apk = File(context.cacheDir, "$FILE_PREFIX${update.versionName}.apk")
+                download(update, apk, onProgress)
+                withContext(Dispatchers.Main) { installApk(context, apk) }
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Error downloading/installing update")
+                false
             }
+        }
 
-            val fileSize = destFile.length()
-            if (fileSize == 0L) {
-                Timber.e("Downloaded file is empty: ${destFile.absolutePath}")
-                return@withContext false
+    /** Joins the parts of [update] in [target]. Throws unless size and checksum are right. */
+    internal fun download(update: UpdateInfo, target: File, onProgress: (Float) -> Unit) {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var done = 0L
+        target.outputStream().use { output ->
+            for (part in update.parts) {
+                http.newCall(Request.Builder().url(part).build()).execute().use { response ->
+                    if (!response.isSuccessful) throw IOException("HTTP ${response.code} for $part")
+                    val input = response.body.byteStream()
+                    val buffer = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        done += n
+                        if (done > update.size) throw IOException("Update is larger than announced")
+                        output.write(buffer, 0, n)
+                        digest.update(buffer, 0, n)
+                        onProgress(done.toFloat() / update.size)
+                    }
+                }
             }
-
-            Timber.i("Download complete: ${destFile.absolutePath}, size: $fileSize bytes")
-
-            // Install the APK
-            withContext(Dispatchers.Main) {
-                installApk(context, destFile)
-            }
-
-            return@withContext true
-        } catch (e: Exception) {
-            Timber.e(e, "Error downloading/installing update")
-            return@withContext false
+        }
+        val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+        if (done != update.size || !sha256.equals(update.sha256, ignoreCase = true)) {
+            target.delete()
+            throw IOException("Update is damaged: $done bytes, $sha256")
         }
     }
 

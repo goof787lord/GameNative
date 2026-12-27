@@ -36,6 +36,7 @@ object Constants {
     object Misc {
         const val GITHUB_LINK = "https://github.com/utkarshdalal/GameNative"
         const val PRIVACY_LINK = "https://github.com/utkarshdalal/GameNative/tree/master/PrivacyPolicy"
-        const val UPDATE_CHECK_URL = "https://api.gamenative.app/api/update-check"
+        const val UPDATE_ROOT_URL = "https://raw.githubusercontent.com/goof787lord/GameNative/"
+        const val UPDATE_CHECK_URL = UPDATE_ROOT_URL + "poe2-on-demand/poe2/update.json"
     }
 }

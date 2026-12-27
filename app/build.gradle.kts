@@ -73,8 +73,8 @@ android {
         buildConfigField("boolean", "XR_BUILD", "false")
         buildConfigField("boolean", "MODERN_XR", "false")
 
-        versionCode = 30
-        versionName = "1.4.3-prerelease"
+        versionCode = 31
+        versionName = "poe2-v5"
 
         buildConfigField("boolean", "GOLD", "false")
         fun secret(name: String) =

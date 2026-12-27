@@ -38,6 +38,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -303,6 +305,13 @@ object GameDownloadService {
         val job = coroutineContext.job
         var required = 1L
         val done = AtomicLong()
+        val stopper = launch(Dispatchers.Default) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!job.isActive) SteamOnDemand.cancelRequests()
+            }
+        }
         val context = SteamService.instance?.applicationContext ?: throw DownloadFailedException("Steam service not available")
         try {
             SteamOnDemand.install(
@@ -319,7 +328,7 @@ object GameDownloadService {
                     downloadInfo.setTotalExpectedBytes(required)
                     downloadInfo.initializeBytesDownloaded(0L)
                 },
-                onBytes = { _, bytes ->
+                onBytes = { bytes ->
                     val fraction = (done.addAndGet(bytes).toFloat() / required).coerceIn(0f, 1f)
                     downloadInfo.updateBytesDownloaded(bytes, System.currentTimeMillis())
                     depotIdToIndex.values.forEach { downloadInfo.setProgress(fraction, it) }
@@ -327,8 +336,9 @@ object GameDownloadService {
                 isCancelled = { !job.isActive },
             )
         } catch (e: IOException) {
-            SteamOnDemand.log("FEHLER Installation: ${e.message}")
             throw DownloadFailedException(e.message ?: "Download failed")
+        } finally {
+            stopper.cancel()
         }
         // Every program file matches the manifest now, so the saved originals of patched ones are stale.
         SteamUtils.clearStaleDrmBackups(installDir)

@@ -575,16 +575,13 @@ fun PluviaMain(
 
     // Check for updates on app start
     LaunchedEffect(Unit) {
-        if (BuildConfig.MODERN_ANDROID) return@LaunchedEffect
-        val checkedUpdateInfo = UpdateChecker.checkForUpdate(context)
-        if (checkedUpdateInfo != null) {
-            val appVersionCode = BuildConfig.VERSION_CODE
-            val serverVersionCode = checkedUpdateInfo.versionCode
-            Timber.i("Update check: app versionCode=$appVersionCode, server versionCode=$serverVersionCode")
-            if (appVersionCode < serverVersionCode) {
-                updateInfo = checkedUpdateInfo
-                viewModel.setUpdateInfo(checkedUpdateInfo)
-            }
+        val update = UpdateChecker.checkForUpdate() ?: return@LaunchedEffect
+        updateInfo = update
+        viewModel.setUpdateInfo(update)
+        // Home shows its dialogs once, usually before this answer is here.
+        if (PluviaApp.xEnvironment == null && !SteamService.keepAlive) {
+            viewModel.setAnnoyingDialogShown(true)
+            msgDialogState = updateDialog(context, update)
         }
     }
 
@@ -1544,8 +1541,7 @@ fun PluviaMain(
 
                         val success = UpdateInstaller.downloadAndInstall(
                             context = context,
-                            downloadUrl = updateInfo.downloadUrl,
-                            versionName = updateInfo.versionName,
+                            update = updateInfo,
                             onProgress = { progress ->
                                 viewModel.setLoadingDialogProgress(progress)
                             },
@@ -2283,18 +2279,7 @@ fun PluviaMain(
                             val currentUpdateInfo = updateInfo
                             if (currentUpdateInfo != null) {
                                 viewModel.setAnnoyingDialogShown(true)
-                                msgDialogState = MessageDialogState(
-                                    visible = true,
-                                    type = DialogType.APP_UPDATE,
-                                    title = context.getString(R.string.main_update_available_title),
-                                    message = context.getString(
-                                        R.string.main_update_available_message,
-                                        currentUpdateInfo.versionName,
-                                        currentUpdateInfo.releaseNotes?.let { "\n\n$it" } ?: "",
-                                    ),
-                                    confirmBtnText = context.getString(R.string.main_update_button),
-                                    dismissBtnText = context.getString(R.string.main_later_button),
-                                )
+                                msgDialogState = updateDialog(context, currentUpdateInfo)
                             } else if (state.hasCrashedLastStart) {
                                 viewModel.setAnnoyingDialogShown(true)
                                 msgDialogState = MessageDialogState(
@@ -3941,3 +3926,16 @@ fun preLaunchApp(
         }
     }
 }
+
+private fun updateDialog(context: Context, update: UpdateInfo) = MessageDialogState(
+    visible = true,
+    type = DialogType.APP_UPDATE,
+    title = context.getString(R.string.main_update_available_title),
+    message = context.getString(
+        R.string.main_update_available_message,
+        update.versionName,
+        update.releaseNotes?.let { "\n\n$it" } ?: "",
+    ),
+    confirmBtnText = context.getString(R.string.main_update_button),
+    dismissBtnText = context.getString(R.string.main_later_button),
+)

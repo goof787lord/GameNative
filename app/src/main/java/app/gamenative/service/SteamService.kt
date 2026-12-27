@@ -13,6 +13,7 @@ import android.util.Base64
 import app.gamenative.ui.data.Achievement
 import app.gamenative.ui.util.GameInviteNotificationManager
 import app.gamenative.ui.util.SnackbarManager
+import app.gamenative.service.ondemand.SteamOnDemand
 import app.gamenative.service.PicsAppInfo.resolveAppKeyValues
 import app.gamenative.service.callback.GameInviteCallback
 import app.gamenative.service.cloud.CloseSyncTracker
@@ -2905,6 +2906,7 @@ class SteamService : Service(), IChallengeUrlChanged {
                         val licenses = getLicensesFromDb()
                         if (licenses.isEmpty()) {
                             Timber.w("No licenses available for download")
+                            SteamOnDemand.reportDownloadProblem(instance!!, appId, "Steam-Lizenzen noch nicht geladen, bitte kurz warten")
                             return@launch
                         }
 
@@ -3144,6 +3146,7 @@ class SteamService : Service(), IChallengeUrlChanged {
                         throw e
                     } catch (e: Exception) {
                         Timber.e(e, "Download failed for app $appId")
+                        instance?.let { SteamOnDemand.reportDownloadProblem(it, appId, e.message ?: e.toString()) }
                         di.persistProgressSnapshot()
                         // Mark all depots as failed
                         selectedDepots.keys.sorted().forEachIndexed { idx, _ ->

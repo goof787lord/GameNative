@@ -675,7 +675,7 @@ class SteamAppScreen : BaseAppScreen() {
             CoroutineScope(Dispatchers.IO).launch {
                 // Resuming an interrupted transfer keeps the mode it was started with (an
                 // interrupted verify stays a verify; an install stays an install).
-                SteamService.downloadApp(gameId, SteamService.resumeModeFor(gameId))
+                resumeDownload(context, gameId)
             }
         } else if (!isInstalled) {
             // Request storage permissions first, then show install dialog
@@ -691,6 +691,16 @@ class SteamAppScreen : BaseAppScreen() {
         }
     }
 
+    private fun resumeDownload(context: Context, gameId: Int) {
+        if (SteamService.downloadApp(gameId, SteamService.resumeModeFor(gameId)) != null) return
+        val problem = when {
+            !SteamService.isConnected || !SteamService.isLoggedIn -> "keine Verbindung zu Steam"
+            PrefManager.downloadOnWifiOnly -> "kein WLAN, oder Steam hat die Spieldaten noch nicht geschickt"
+            else -> "Steam hat die Spieldaten noch nicht geschickt"
+        }
+        SteamOnDemand.reportDownloadProblem(context, gameId, problem)
+    }
+
     override fun onPauseResumeClick(context: Context, libraryItem: LibraryItem) {
         val gameId = libraryItem.gameId
         val downloadInfo = SteamService.getAppDownloadInfo(gameId)
@@ -702,7 +712,7 @@ class SteamAppScreen : BaseAppScreen() {
         } else {
             CoroutineScope(Dispatchers.IO).launch {
                 // Resume of an interrupted run: the download record remembers its mode.
-                SteamService.downloadApp(gameId, SteamService.resumeModeFor(gameId))
+                resumeDownload(context, gameId)
             }
         }
     }

@@ -9,6 +9,7 @@ import app.gamenative.BuildConfig
 import app.gamenative.SingleGame
 import app.gamenative.service.SteamService
 import app.gamenative.service.download.GameDownloadService
+import app.gamenative.ui.util.SnackbarManager
 import app.gamenative.utils.DepotManifestFiles
 import com.winlator.container.Container
 import com.winlator.core.GPUInformation
@@ -45,6 +46,8 @@ object SteamOnDemand {
     /** Older data goes when a session starts above this, so that the session's new data still ends below 80 GB. */
     private const val KEEP_BYTES = 60_000_000_000L
     private const val FREE_FOR_SESSION_BYTES = 10_000_000_000L
+
+    private const val INSTALL_GIVE_UP_MS = 600_000L
 
     private const val STATE_FILE = ".DepotDownloader/ondemand.json"
     private const val LIBRARY = "libgnondemand.so"
@@ -96,10 +99,11 @@ object SteamOnDemand {
         servers: List<Server>,
         verify: Boolean,
         onStart: (requiredBytes: Long) -> Unit,
-        onBytes: (depotId: Int, bytes: Long) -> Unit,
+        onBytes: (Long) -> Unit,
         isCancelled: () -> Boolean,
     ) {
-        startLog(context, "Installation")
+        startLog(context, if (verify) "Überprüfung" else "Installation")
+        log("Depots ${requests.map { it.id }}, ${servers.size} Server, frei ${File(installDir).usableSpaceOfParent() shr 20} MiB")
         val hosts = hostUrls(servers)
         if (hosts.isEmpty()) throw IOException("Steam returned no download servers")
         val depots = Client(steamClient).use { cdn ->
@@ -111,8 +115,9 @@ object SteamOnDemand {
             loadManifest(installDir, request.id, gid.toLong(), request.key)?.let { request.id to it }
         }.toMap()
 
-        OnDemandInstall(File(installDir), depots, hosts, http, ::isOnDemand, log = ::log).use { install ->
+        OnDemandInstall(File(installDir), depots, hosts, http, ::isOnDemand, INSTALL_GIVE_UP_MS, ::log).use { install ->
             onStart(install.requiredBytes)
+            log("Manifeste geladen, nötig ${install.requiredBytes shr 20} MiB, vorheriger Stand ${previous.keys}")
             install.install(previous, verify, onBytes, isCancelled)
         }
 
@@ -123,6 +128,21 @@ object SteamOnDemand {
             completed.listFiles { file -> file.name.startsWith("${request.id}_") && file.name != name }?.forEach { it.delete() }
         }
         saveState(installDir, requests, hosts)
+        log("Installation fertig")
+    }
+
+    private fun File.usableSpaceOfParent(): Long =
+        generateSequence(this) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0L
+
+    /** Ends the requests of a cancelled download now, so that it can be resumed at once. */
+    fun cancelRequests() = http.dispatcher.cancelAll()
+
+    /** Notes why a download did not start or stopped, and tells the player. */
+    fun reportDownloadProblem(context: Context, appId: Int, problem: String) {
+        if (appId != SingleGame.STEAM_APP_ID) return
+        if (logFile == null) startLog(context, "Download")
+        log("FEHLER Download: $problem")
+        SnackbarManager.show("Download angehalten: $problem")
     }
 
     private suspend fun downloadManifest(cdn: Client, request: DepotRequest, servers: List<Server>): DepotManifest {
@@ -150,7 +170,8 @@ object SteamOnDemand {
         .filter { !it.steamChinaOnly }
         .mapNotNull { server -> (server.vHost?.ifEmpty { null } ?: server.host)?.ifEmpty { null } }
         .distinct()
-        .map { "https://$it" }
+        // Some caches only answer without TLS. Every chunk is encrypted and checked anyway.
+        .let { names -> names.map { "https://$it" } + names.map { "http://$it" } }
 
     private fun saveState(installDir: String, requests: List<DepotRequest>, hosts: List<String>) {
         val file = File(installDir, STATE_FILE)

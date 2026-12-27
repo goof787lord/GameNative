@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -116,8 +117,8 @@ class OnDemandInstallTest {
         ::println,
     )
 
-    private fun OnDemandInstall.install(previous: DepotManifest? = null, verify: Boolean = false) =
-        install(previous?.let { mapOf(7 to it) }.orEmpty(), verify, { _, _ -> }, { false })
+    private fun OnDemandInstall.install(previous: DepotManifest? = null, verify: Boolean = false, onBytes: (Long) -> Unit = {}) =
+        install(previous?.let { mapOf(7 to it) }.orEmpty(), verify, onBytes, { false })
 
     private val exe = Random(2).nextBytes(100_000)
     private val big = Random(3).nextBytes(150_000)
@@ -147,6 +148,22 @@ class OnDemandInstallTest {
         }
         assertArrayEquals(big, File(root, "Data/a.bin").readBytes())
         assertFalse(Placeholder.isMarked(File(root, "Data/a.bin")))
+    }
+
+    @Test
+    fun install_resumes_andFreesTheDataOfAFullDownload() {
+        File(root, "Data").mkdirs()
+        // Right size, but nothing says that this older download ever finished.
+        File(root, "Data/a.bin").writeBytes(ByteArray(big.size))
+        File(root, "Game.exe").writeBytes(exe)
+        val done = AtomicLong()
+        open(manifest(build + ("Other.exe" to other))).use { install ->
+            install.install { done.addAndGet(it) }
+            assertEquals(install.requiredBytes, done.get())
+        }
+        assertEquals(1, requests.get())
+        assertTrue(Placeholder.isMarked(File(root, "Data/a.bin")))
+        assertArrayEquals(other, File(root, "Other.exe").readBytes())
     }
 
     @Test

@@ -80,6 +80,7 @@ import app.gamenative.utils.CloudSaveBackupManager
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.DeviceGameStatsCache
 import app.gamenative.utils.SessionReport
+import app.gamenative.CrashHandler
 import app.gamenative.service.ondemand.SteamOnDemand
 import app.gamenative.utils.DebugReportUtils
 import app.gamenative.utils.DiagnosticsLog
@@ -583,7 +584,6 @@ abstract class BaseAppScreen {
         context: Context,
         libraryItem: LibraryItem,
     ): AppMenuOption? {
-        if (!DiagnosticsLog.exists(context, libraryItem.appId) && !SteamOnDemand.reportFile(context).exists()) return null
         return AppMenuOption(
             AppOptionMenuType.ShareDiagnostics,
             onClick = { shareDiagnostics(context, libraryItem) },
@@ -606,10 +606,7 @@ abstract class BaseAppScreen {
                 }
             }
             out.write("\n##### Letzte Ausgabe\n${GuestOutputTail.snapshot()}\n".toByteArray())
-        }
-        if (parts.isEmpty()) {
-            SnackbarManager.show(context.getString(R.string.diagnostics_share_none))
-            return
+            out.write("\n##### App\n${CrashHandler.getAppLogs(1500)}\n".toByteArray())
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -1427,13 +1424,15 @@ abstract class BaseAppScreen {
             getTestGraphicsOption(context, libraryItem, onTestGraphics)?.let { menuOptions.add(it) }
             getPlayWithDiagnosticsOption(context, libraryItem, onPlayWithDiagnostics)?.let { menuOptions.add(it) }
             getAiDebugRunOption(context, libraryItem, onAiDebugRun)?.let { menuOptions.add(it) }
-            getShareDiagnosticsOption(context, libraryItem)?.let { menuOptions.add(it) }
             getExportRunMetricsOption(context, libraryItem)?.let { menuOptions.add(it) }
             getResetContainerOption(context, libraryItem)?.let { menuOptions.add(it) }
             getCreateShortcutOption(context, libraryItem)?.let { menuOptions.add(it) }
             getExportContainerOption(context, libraryItem, exportFrontendLauncher)?.let { menuOptions.add(it) }
             getCopyLaunchLinkOption(context, libraryItem)?.let { menuOptions.add(it) }
         }
+
+        // Also before the game is installed: a download that fails is a reason to send it.
+        getShareDiagnosticsOption(context, libraryItem)?.let { menuOptions.add(it) }
 
         onOpenStorePage?.let { onClick ->
             menuOptions.add(

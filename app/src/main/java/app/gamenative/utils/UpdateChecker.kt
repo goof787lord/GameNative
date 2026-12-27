@@ -1,8 +1,9 @@
 package app.gamenative.utils
 
-import android.content.Context
 import app.gamenative.BuildConfig
 import app.gamenative.Constants
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -10,48 +11,44 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import timber.log.Timber
-import java.util.concurrent.TimeUnit
 
+private const val MAX_BYTES = 1_000_000_000L
+
+/** A release in the repository. [parts] are pieces of one APK, because GitHub takes no file above 100 MB. */
 @Serializable
 data class UpdateInfo(
-    val updateAvailable: Boolean,
     val versionCode: Int,
     val versionName: String,
-    val downloadUrl: String,
-    val releaseNotes: String? = null
-)
+    val parts: List<String>,
+    val size: Long,
+    val sha256: String,
+    val releaseNotes: String? = null,
+) {
+    /** The app only installs what the repository itself holds. */
+    val isValid: Boolean
+        get() = parts.isNotEmpty() && parts.all { it.startsWith(Constants.Misc.UPDATE_ROOT_URL) && ".." !in it } &&
+            size in 1..MAX_BYTES && versionName.all { it.isLetterOrDigit() || it in ".-" }
+}
 
 object UpdateChecker {
+    private val json = Json { ignoreUnknownKeys = true }
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    suspend fun checkForUpdate(context: Context): UpdateInfo? = withContext(Dispatchers.IO) {
-        try {
-            // An XR build says so, and the server answers with the XR APK of the release.
-            val xr = if (BuildConfig.XR_BUILD) "&xr=true" else ""
-            val url = "${Constants.Misc.UPDATE_CHECK_URL}?versionCode=${BuildConfig.VERSION_CODE}&versionName=${BuildConfig.VERSION_NAME}$xr"
-            val request = Request.Builder()
-                .url(url)
-                .build()
+    internal fun parse(text: String): UpdateInfo? = json.decodeFromString<UpdateInfo>(text).takeIf { it.isValid }
 
-            val response = httpClient.newCall(request).execute()
-            
-            if (response.isSuccessful) {
-                val body = response.body?.string()
-                if (body != null) {
-                    val updateInfo = Json.decodeFromString<UpdateInfo>(body)
-                    Timber.i("Update check: updateAvailable=${updateInfo.updateAvailable}, versionCode=${updateInfo.versionCode}")
-                    return@withContext updateInfo
-                }
-            } else {
-                Timber.w("Update check failed: HTTP ${response.code}")
+    /** The release that is newer than this app, or null. */
+    suspend fun checkForUpdate(url: String = Constants.Misc.UPDATE_CHECK_URL): UpdateInfo? = withContext(Dispatchers.IO) {
+        try {
+            httpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                parse(response.body.string())?.takeIf { it.versionCode > BuildConfig.VERSION_CODE }
             }
         } catch (e: Exception) {
-            Timber.e(e, "Error checking for updates")
+            Timber.w(e, "Update check failed")
+            null
         }
-        return@withContext null
     }
 }
-
