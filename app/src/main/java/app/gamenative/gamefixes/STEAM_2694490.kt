@@ -3,9 +3,10 @@ package app.gamenative.gamefixes
 import android.app.ActivityManager
 import android.content.Context
 import app.gamenative.data.GameSource
+import app.gamenative.utils.DxWrapperSelection
 import com.winlator.xenvironment.ImageFs
 
-/** Phones and handhelds sold with 8 GB or less report below this. Their GPU shares that memory with the game. */
+/** Devices sold with 8 GB or less report below this, and so do 10 GB ones. Their GPU shares that memory with the game. */
 private const val LOW_MEMORY_LIMIT_BYTES = 10L * 1024 * 1024 * 1024
 
 /** Settings that lower GPU and CPU load. */
@@ -37,6 +38,7 @@ private fun totalMemBytes(context: Context): Long {
  * Path of Exile 2 (Steam)
  *
  * The game starts on its Vulkan renderer and crashes. Its DirectX 12 renderer runs.
+ * DirectX 12 needs vkd3d-proton: a container stored as "dxvk" with a DXVK older than 2.1 gets Wine's builtin instead.
  * Containers made before the app stopped forcing shader model 6.0 still carry that limit.
  * The graphics defaults only fill in keys the settings file does not have yet.
  */
@@ -50,6 +52,7 @@ val STEAM_Fix_2694490: KeyedGameFix = KeyedCompositeGameFix(
             values = mapOf("renderer_type" to "DirectX12"),
             defaults = { pathOfExile2Defaults(totalMemBytes(it)) },
         ),
-        RemoveWineEnvVarFix(mapOf("VKD3D_SHADER_MODEL" to "6_0")),
+        DxWrapperFix(DxWrapperSelection.VKD3D),
+        RemoveWineEnvVarOnceFix("poe2ShaderModelLimitRemoved", mapOf("VKD3D_SHADER_MODEL" to "6_0")),
     ),
 )

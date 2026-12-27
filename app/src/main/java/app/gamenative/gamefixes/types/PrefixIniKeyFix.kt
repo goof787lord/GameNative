@@ -9,38 +9,49 @@ import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import timber.log.Timber
 
-/** Sets [key] to [value] under `[section]` and keeps every other line. A missing section is added at the end. */
-internal fun setIniKeyInSection(content: String, section: String, key: String, value: String): String {
-    val eol = if (content.contains("\r\n")) "\r\n" else "\n"
-    val lines = if (content.isEmpty()) mutableListOf() else content.split(eol).toMutableList()
-    val trailingEol = lines.isNotEmpty() && lines.last().isEmpty()
-    if (trailingEol) lines.removeAt(lines.lastIndex)
+private fun iniKeyLine(key: String) =
+    Regex("^\\s*${Regex.escape(key)}\\s*=.*$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
-    val header = lines.indexOfFirst { it.trim().equals("[$section]", ignoreCase = true) }
+private fun isIniSection(line: String, section: String) = line.trim().equals("[$section]", ignoreCase = true)
+
+/**
+ * Sets [key] to [value] under `[section]` and keeps every other line. A missing section is added at the end.
+ * Lines are split at `\n` only, so each one keeps its own `\r` in a file with mixed line endings.
+ */
+internal fun setIniKeyInSection(content: String, section: String, key: String, value: String): String {
+    val cr = if (content.contains("\r\n")) "\r" else ""
+    val lines = if (content.isEmpty()) mutableListOf() else content.split("\n").toMutableList()
+    val endsWithNewline = content.isEmpty() || content.endsWith("\n")
+    if (lines.isNotEmpty()) {
+        if (endsWithNewline) lines.removeAt(lines.lastIndex) else lines[lines.lastIndex] += cr
+    }
+
+    val header = lines.indexOfFirst { isIniSection(it, section) }
     if (header < 0) {
-        if (lines.isNotEmpty() && lines.last().isNotBlank()) lines.add("")
-        lines.add("[$section]")
-        lines.add("$key=$value")
-        return lines.joinToString(eol) + eol
+        if (lines.isNotEmpty() && lines.last().isNotBlank()) lines.add(cr)
+        lines.add("[$section]$cr")
+        lines.add("$key=$value$cr")
+        return lines.joinToString("\n") + "\n"
     }
 
     var end = header + 1
     while (end < lines.size && !lines[end].trimStart().startsWith("[")) end++
-    val keyLine = Regex("^\\s*${Regex.escape(key)}\\s*=.*$", RegexOption.IGNORE_CASE)
+    val keyLine = iniKeyLine(key)
     val existing = (header + 1 until end).firstOrNull { keyLine.matches(lines[it]) }
     if (existing != null) {
-        lines[existing] = "$key=$value"
+        lines[existing] = "$key=$value" + if (lines[existing].endsWith("\r")) "\r" else ""
     } else {
-        lines.add(header + 1, "$key=$value")
+        lines.add(header + 1, "$key=$value$cr")
     }
-    return lines.joinToString(eol) + if (trailingEol || content.isEmpty()) eol else ""
+    val updated = lines.joinToString("\n")
+    return if (endsWithNewline) updated + "\n" else updated.removeSuffix(cr)
 }
 
 /** Whether [key] has a line under `[section]`. */
 internal fun hasIniKeyInSection(content: String, section: String, key: String): Boolean {
-    val keyLine = Regex("^\\s*${Regex.escape(key)}\\s*=.*$", RegexOption.IGNORE_CASE)
-    return content.lines()
-        .dropWhile { !it.trim().equals("[$section]", ignoreCase = true) }
+    val keyLine = iniKeyLine(key)
+    return content.split("\n")
+        .dropWhile { !isIniSection(it, section) }
         .drop(1)
         .takeWhile { !it.trimStart().startsWith("[") }
         .any { keyLine.matches(it) }

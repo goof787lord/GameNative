@@ -2,9 +2,16 @@ package app.gamenative.gamefixes
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import app.gamenative.utils.IntentLaunchManager
 import com.winlator.container.Container
+import com.winlator.container.ContainerManager
 import com.winlator.core.envvars.EnvVars
+import io.mockk.every
+import io.mockk.mockkConstructor
+import io.mockk.mockkObject
+import io.mockk.unmockkAll
 import java.io.File
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -33,6 +40,9 @@ class PathOfExile2FixTest {
         context = ApplicationProvider.getApplicationContext()
         container = Container("STEAM_2694490").apply { rootDir = tempFolder.newFolder() }
     }
+
+    @After
+    fun tearDown() = unmockkAll()
 
     private fun apply() = STEAM_Fix_2694490.apply(context, "2694490", "", "A:\\", container)
 
@@ -78,5 +88,43 @@ class PathOfExile2FixTest {
         container.envVars = "VKD3D_SHADER_MODEL=6_6"
         apply()
         assertEquals("6_6", EnvVars(container.envVars).get("VKD3D_SHADER_MODEL"))
+    }
+
+    @Test
+    fun apply_removesShaderModelOnlyOnce() {
+        apply()
+        container.envVars = "VKD3D_SHADER_MODEL=6_0"
+        apply()
+        assertEquals("VKD3D_SHADER_MODEL=6_0", container.envVars)
+    }
+
+    @Test
+    fun apply_switchesToVkd3d() {
+        container.dxWrapper = "dxvk"
+        apply()
+        assertEquals("vkd3d", container.dxWrapper)
+    }
+
+    @Test
+    fun apply_withTemporaryOverride_savesOnlyTheFixToTheStoredContainer() {
+        val stored = Container(container.id).apply {
+            rootDir = tempFolder.newFolder()
+            screenSize = "1280x720"
+            dxWrapper = "dxvk"
+        }
+        mockkObject(IntentLaunchManager)
+        every { IntentLaunchManager.hasTemporaryOverride(container.id) } returns true
+        mockkConstructor(ContainerManager::class)
+        every { anyConstructed<ContainerManager>().getContainerById(container.id) } returns stored
+        container.screenSize = "1920x1080"
+        container.dxWrapper = "dxvk"
+
+        apply()
+
+        assertEquals("vkd3d", container.dxWrapper)
+        assertFalse(container.configFile.exists())
+        assertEquals("vkd3d", stored.dxWrapper)
+        assertEquals("1280x720", stored.screenSize)
+        assertTrue(stored.configFile.exists())
     }
 }

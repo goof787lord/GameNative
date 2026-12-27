@@ -139,4 +139,20 @@ class PrefixIniKeyFixTest {
         )
         assertFalse(fix.apply(context, "2694490", tempDir.absolutePath, "A:\\", container))
     }
+
+    @Test
+    fun setIniKey_keepsMixedLineEndings_andFindsTheSection() {
+        val content = "[DISPLAY]\nvsync=false\n[SOUND]\r\nvolume=1\r\n"
+        val updated = setIniKeyInSection(content, "DISPLAY", "vsync", "true")
+        assertEquals("[DISPLAY]\nvsync=true\n[SOUND]\r\nvolume=1\r\n", updated)
+        assertTrue(hasIniKeyInSection(updated, "DISPLAY", "vsync"))
+        assertFalse(hasIniKeyInSection(updated, "DISPLAY", "volume"))
+    }
+
+    @Test
+    fun setIniKey_keepsMissingFinalNewline() {
+        assertEquals("[A]\r\nk=2\r\nx=1", setIniKeyInSection("[A]\r\nx=1", "A", "k", "2"))
+        assertEquals("[A]\r\nx=2", setIniKeyInSection("[A]\r\nx=1", "A", "x", "2"))
+        assertEquals("[A]\r\nx=1\r\n\r\n[B]\r\nk=2\r\n", setIniKeyInSection("[A]\r\nx=1", "B", "k", "2"))
+    }
 }
