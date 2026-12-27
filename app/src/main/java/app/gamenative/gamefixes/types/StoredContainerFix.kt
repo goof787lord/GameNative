@@ -46,6 +46,28 @@ class DxWrapperFix(private val dxWrapper: String) : StoredContainerFix() {
 }
 
 /**
+ * Lowers the resolution and frame rate for slow devices. Runs once per container, remembered in the extra
+ * [doneExtra], and only replaces the app's default resolution and an unset frame limit.
+ */
+class LightContainerDefaultsOnceFix(private val doneExtra: String, private val fpsLimit: Int) : StoredContainerFix() {
+    override fun change(container: Container): Boolean {
+        if (container.getExtra(doneExtra) == "1") return false
+        lowerScreenSizes[container.screenSize]?.let { container.screenSize = it }
+        if (container.getExtra("fpsLimiterTarget").isEmpty()) container.putExtra("fpsLimiterTarget", fpsLimit)
+        container.putExtra(doneExtra, "1")
+        return true
+    }
+
+    private companion object {
+        val lowerScreenSizes = mapOf(
+            Container.DEFAULT_SCREEN_SIZE_16_9 to "960x540",
+            Container.DEFAULT_SCREEN_SIZE_16_10 to "960x600",
+            Container.DEFAULT_SCREEN_SIZE_4_3 to "960x720",
+        )
+    }
+}
+
+/**
  * Removes env vars that still hold the given value, such as an app default that older containers saved.
  * Runs once per container, remembered in the extra [doneExtra], so a value the user sets later stays.
  */

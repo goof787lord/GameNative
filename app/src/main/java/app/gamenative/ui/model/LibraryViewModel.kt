@@ -17,6 +17,7 @@ import androidx.lifecycle.viewModelScope
 import app.gamenative.BuildConfig
 import app.gamenative.PluviaApp
 import app.gamenative.PrefManager
+import app.gamenative.SingleGame
 import app.gamenative.R
 import app.gamenative.data.FavoritesManager
 import app.gamenative.data.FavoritesUtils
@@ -158,7 +159,7 @@ class LibraryViewModel @Inject constructor(
     }
 
     private val onLibraryTabsChanged: (AndroidEvent.LibraryTabsChanged) -> Unit = { event ->
-        updateVisibleLibraryTabs(event.visibleTabs)
+        updateVisibleLibraryTabs(event.visibleTabs.filter { it == LibraryTab.ALL })
     }
 
     // How many items loaded on one page of results
@@ -304,6 +305,7 @@ class LibraryViewModel @Inject constructor(
                 .flatMapLatest { includeExpired ->
                     steamAppDao.getAllOwnedApps(includeExpired = includeExpired)
                 }
+                .map { apps -> apps.filter { it.id == SingleGame.STEAM_APP_ID } }
                 .collect { apps ->
                     Timber.tag("LibraryViewModel").d("Collecting ${apps.size} apps")
                     // Check if the list has actually changed before triggering a re-filter
@@ -1397,13 +1399,7 @@ class LibraryViewModel @Inject constructor(
 
             val combined = buildList {
                 if (includeSteam) addAll(steamEntries)
-                if (includeOpen && !steamListFilterSelected) addAll(customEntries)
-                if (includeGOG && !steamListFilterSelected) addAll(gogEntries)
-                if (includeEpic && !steamListFilterSelected) addAll(epicEntries)
-                if (includeAmazon && !steamListFilterSelected) addAll(amazonEntries)
-                if (!steamListFilterSelected) {
-                    addAll(storeEntries.filter { currentTab.includesStore(it.item.gameSource) && it.item.gameSource !in hiddenStores })
-                }
+                // Other sources stay out: this build has one game, see SingleGame.
             }.let { entries ->
                 if (currentTab == app.gamenative.ui.enums.LibraryTab.FAVORITES) {
                     FavoritesUtils.filter(entries, favoriteIds) { it.item.appId }
@@ -1452,7 +1448,8 @@ class LibraryViewModel @Inject constructor(
             } else {
                 isTeaserDayNow(hasFeatured = false, daySeed = System.currentTimeMillis() / (24L * 60 * 60 * 1000))
             }
-            if (PrefManager.showRecommendations
+            val showHero = false // Recommendations are for other games.
+            if (showHero && PrefManager.showRecommendations
                 && currentTab == LibraryTab.ALL
                 && currentState.searchQuery.isEmpty()
             ) {

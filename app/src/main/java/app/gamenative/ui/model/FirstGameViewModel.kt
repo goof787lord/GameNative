@@ -112,13 +112,15 @@ class FirstGameViewModel @Inject constructor(
         }
         viewModelScope.launch(Dispatchers.IO) {
             FirstGameFollowUp.retry.collect { failed ->
-                if (failed != null) runCatching { showRetry(failed) }.onFailure { Timber.tag(TAG).w(it, "First game retry failed") }
+                if (failed != null && debugForced) runCatching { showRetry(failed) }.onFailure { Timber.tag(TAG).w(it, "First game retry failed") }
             }
         }
     }
 
     private suspend fun evaluate() {
-        var force = debugForce()
+        // The screen offers other games, and this build has one, see SingleGame.
+        var force: String? = debugForce()
+        if (force == null) return
         if (force == FORCE_RESET) {
             Timber.tag(TAG).i("Debug reset of first game state")
             PrefManager.firstGameDone = false

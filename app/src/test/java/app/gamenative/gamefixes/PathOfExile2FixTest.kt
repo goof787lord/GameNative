@@ -47,12 +47,22 @@ class PathOfExile2FixTest {
     private fun apply() = STEAM_Fix_2694490.apply(context, "2694490", "", "A:\\", container)
 
     @Test
-    fun defaults_lowerMemoryUse_onlyOnLowMemoryDevices() {
-        val gb = 1024L * 1024 * 1024
-        assertEquals("TextureQualityLow", pathOfExile2Defaults(7 * gb)["texture_quality"])
-        assertFalse(pathOfExile2Defaults(11 * gb).containsKey("texture_quality"))
-        assertFalse(pathOfExile2Defaults(0).containsKey("texture_quality"))
-        assertEquals("0", pathOfExile2Defaults(11 * gb)["global_illumination_detail"])
+    fun apply_lowersResolutionAndFrameRate_onlyOnce() {
+        apply()
+        assertEquals("960x540", container.screenSize)
+        assertEquals("30", container.getExtra("fpsLimiterTarget"))
+        container.screenSize = "1280x720"
+        container.putExtra("fpsLimiterTarget", 60)
+        apply()
+        assertEquals("1280x720", container.screenSize)
+        assertEquals("60", container.getExtra("fpsLimiterTarget"))
+    }
+
+    @Test
+    fun apply_keepsResolutionThePlayerChose() {
+        container.screenSize = "1920x1080"
+        apply()
+        assertEquals("1920x1080", container.screenSize)
     }
 
     @Test
@@ -62,6 +72,7 @@ class PathOfExile2FixTest {
         assertEquals("[DISPLAY]", lines.first())
         assertTrue("renderer_type=DirectX12" in lines)
         assertTrue("use_dynamic_resolution=true" in lines)
+        assertTrue("texture_quality=TextureQualityLow" in lines)
     }
 
     @Test
@@ -109,7 +120,7 @@ class PathOfExile2FixTest {
     fun apply_withTemporaryOverride_savesOnlyTheFixToTheStoredContainer() {
         val stored = Container(container.id).apply {
             rootDir = tempFolder.newFolder()
-            screenSize = "1280x720"
+            screenSize = "1600x900"
             dxWrapper = "dxvk"
         }
         mockkObject(IntentLaunchManager)
@@ -124,7 +135,7 @@ class PathOfExile2FixTest {
         assertEquals("vkd3d", container.dxWrapper)
         assertFalse(container.configFile.exists())
         assertEquals("vkd3d", stored.dxWrapper)
-        assertEquals("1280x720", stored.screenSize)
+        assertEquals("1600x900", stored.screenSize)
         assertTrue(stored.configFile.exists())
     }
 }

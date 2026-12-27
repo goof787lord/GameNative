@@ -1,38 +1,22 @@
 package app.gamenative.gamefixes
 
-import android.app.ActivityManager
-import android.content.Context
 import app.gamenative.data.GameSource
 import app.gamenative.utils.DxWrapperSelection
 import com.winlator.xenvironment.ImageFs
 
-/** Devices sold with 8 GB or less report below this, and so do 10 GB ones. Their GPU shares that memory with the game. */
-private const val LOW_MEMORY_LIMIT_BYTES = 10L * 1024 * 1024 * 1024
-
-/** Settings that lower GPU and CPU load. */
-private val LIGHT_SETTINGS = mapOf(
+/** Settings that lower GPU load, CPU load and memory use. This build targets slow phones, so all devices get them. */
+internal val PATH_OF_EXILE_2_DEFAULTS = mapOf(
     "global_illumination_detail" to "0",
     "use_dynamic_particle_culling2" to "true",
     "use_dynamic_resolution" to "true",
     "dynamic_resolution_fps" to "30",
-)
-
-/** Settings that also lower memory use. */
-private val LOW_MEMORY_SETTINGS = mapOf(
     "texture_quality" to "TextureQualityLow",
     "shadow_type" to "Low",
     "light_quality" to "0",
     "water_detail" to "0",
+    "screenspace_effects_resolution" to "0",
+    "texture_filtering" to "1",
 )
-
-internal fun pathOfExile2Defaults(totalMemBytes: Long): Map<String, String> =
-    if (totalMemBytes in 1 until LOW_MEMORY_LIMIT_BYTES) LIGHT_SETTINGS + LOW_MEMORY_SETTINGS else LIGHT_SETTINGS
-
-private fun totalMemBytes(context: Context): Long {
-    val memInfo = ActivityManager.MemoryInfo()
-    (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(memInfo)
-    return memInfo.totalMem
-}
 
 /**
  * Path of Exile 2 (Steam)
@@ -50,9 +34,10 @@ val STEAM_Fix_2694490: KeyedGameFix = KeyedCompositeGameFix(
             driveCRelativePath = "users/${ImageFs.USER}/Documents/My Games/Path of Exile 2/poe2_production_Config.ini",
             section = "DISPLAY",
             values = mapOf("renderer_type" to "DirectX12"),
-            defaults = { pathOfExile2Defaults(totalMemBytes(it)) },
+            defaults = { PATH_OF_EXILE_2_DEFAULTS },
         ),
         DxWrapperFix(DxWrapperSelection.VKD3D),
+        LightContainerDefaultsOnceFix("poe2LightDefaults", fpsLimit = 30),
         RemoveWineEnvVarOnceFix("poe2ShaderModelLimitRemoved", mapOf("VKD3D_SHADER_MODEL" to "6_0")),
     ),
 )
