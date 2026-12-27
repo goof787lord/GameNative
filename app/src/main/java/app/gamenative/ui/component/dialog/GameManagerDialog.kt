@@ -19,6 +19,7 @@ import app.gamenative.R
 import app.gamenative.data.DepotInfo
 import app.gamenative.data.ManifestInfo
 import app.gamenative.service.SteamService
+import app.gamenative.service.ondemand.SteamOnDemand
 import app.gamenative.service.SteamService.Companion.INVALID_APP_ID
 import app.gamenative.ui.data.GameDisplayInfo
 import app.gamenative.ui.internal.fakeAppInfo
@@ -161,8 +162,11 @@ fun GameManagerDialog(
             ?: depot.encryptedManifests[selectedBranch]
             ?: depot.manifests["public"]
 
+    val onDemand = remember(gameId) { SteamOnDemand.isSupported(gameId, SteamService.getAppDirPath(gameId)) }
+
     fun getSizeInfo(dlcAppId: Int): Pair<Long, Long> {
         if (dlcAppId == INVALID_APP_ID || dlcAppId == gameId) {
+            if (onDemand) return Pair(SteamOnDemand.DOWNLOAD_BYTES, SteamOnDemand.INSTALL_BYTES)
             val depotsForBaseGame = downloadableDepots.filter { (_, depot) ->
                 depot.dlcAppId == INVALID_APP_ID
             }
@@ -194,7 +198,9 @@ fun GameManagerDialog(
     fun getInstallSizeInfo(): InstallSizeInfo {
         val availableBytes = StorageUtils.getAvailableSpaceForUncreatedPath(SteamService.getAppDirPath(gameId))
 
-        val baseGameInstallBytes = if (!isBaseGameInstalled) {
+        val baseGameInstallBytes = if (!isBaseGameInstalled && onDemand) {
+            SteamOnDemand.INSTALL_BYTES
+        } else if (!isBaseGameInstalled) {
             downloadableDepots
                 .filter { (_, depot) ->
                     depot.dlcAppId == INVALID_APP_ID
@@ -203,7 +209,9 @@ fun GameManagerDialog(
             0L
         }
 
-        val baseGameDownloadBytes = if (!isBaseGameInstalled) {
+        val baseGameDownloadBytes = if (!isBaseGameInstalled && onDemand) {
+            SteamOnDemand.DOWNLOAD_BYTES
+        } else if (!isBaseGameInstalled) {
             downloadableDepots
                 .filter { (_, depot) ->
                     depot.dlcAppId == INVALID_APP_ID

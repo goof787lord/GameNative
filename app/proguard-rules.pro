@@ -26,7 +26,9 @@
 # UnifiedService subclasses are built via reflection in SteamUnifiedMessages.createService; keep their ctor.
 -keep class * extends in.dragonbra.javasteam.steam.handlers.steamunifiedmessages.UnifiedService { *; }
 
--keep class org.spongycastle.**
+# Both are loaded by name: the ciphers through the provider, Zstd through JNI.
+-keep class org.spongycastle.** { *; }
+-keep class com.github.luben.zstd.** { *; }
 -dontwarn org.spongycastle.jce.provider.X509LDAPCertStoreSpi
 -dontwarn org.spongycastle.x509.util.LDAPStoreHelper
 

@@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
 
 import com.winlator.PrefManager;
 
+import app.gamenative.service.ondemand.SteamOnDemand;
 import app.gamenative.PluviaApp;
 import app.gamenative.display.GameNativeDrm;
 import app.gamenative.display.GamescopeSettings;
@@ -581,6 +582,7 @@ public class BionicProgramLauncherComponent extends GuestProgramLauncherComponen
 
         try {
             ContainerOverlay.applyBionicLaunchEnv(context, container, envVars);
+            SteamOnDemand.prepareLaunch(context, container, envVars);
         }
         catch (IllegalStateException e) {
             Log.e("BionicProgramLauncherComponent", e.getMessage());

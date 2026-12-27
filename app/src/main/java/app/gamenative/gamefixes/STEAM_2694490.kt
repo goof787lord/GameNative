@@ -1,6 +1,7 @@
 package app.gamenative.gamefixes
 
 import app.gamenative.data.GameSource
+import app.gamenative.service.ondemand.RemoteSettingsFix
 import app.gamenative.utils.DxWrapperSelection
 import com.winlator.xenvironment.ImageFs
 
@@ -18,6 +19,8 @@ internal val PATH_OF_EXILE_2_DEFAULTS = mapOf(
     "texture_filtering" to "1",
 )
 
+private const val SETTINGS_FILE = "users/${ImageFs.USER}/Documents/My Games/Path of Exile 2/poe2_production_Config.ini"
+
 /**
  * Path of Exile 2 (Steam)
  *
@@ -31,7 +34,7 @@ val STEAM_Fix_2694490: KeyedGameFix = KeyedCompositeGameFix(
     gameId = "2694490",
     fixes = listOf(
         PrefixIniKeyFix(
-            driveCRelativePath = "users/${ImageFs.USER}/Documents/My Games/Path of Exile 2/poe2_production_Config.ini",
+            driveCRelativePath = SETTINGS_FILE,
             section = "DISPLAY",
             values = mapOf("renderer_type" to "DirectX12"),
             defaults = { PATH_OF_EXILE_2_DEFAULTS },
@@ -39,5 +42,7 @@ val STEAM_Fix_2694490: KeyedGameFix = KeyedCompositeGameFix(
         DxWrapperFix(DxWrapperSelection.VKD3D),
         LightContainerDefaultsOnceFix("poe2LightDefaults", fpsLimit = 30),
         RemoveWineEnvVarOnceFix("poe2ShaderModelLimitRemoved", mapOf("VKD3D_SHADER_MODEL" to "6_0")),
+        // Last, so that it wins over the defaults above.
+        RemoteSettingsFix(SETTINGS_FILE),
     ),
 )

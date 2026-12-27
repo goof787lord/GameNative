@@ -80,7 +80,10 @@ import app.gamenative.utils.CloudSaveBackupManager
 import app.gamenative.utils.ContainerUtils
 import app.gamenative.utils.DeviceGameStatsCache
 import app.gamenative.utils.SessionReport
+import app.gamenative.service.ondemand.SteamOnDemand
+import app.gamenative.utils.DebugReportUtils
 import app.gamenative.utils.DiagnosticsLog
+import app.gamenative.utils.GuestOutputTail
 import app.gamenative.utils.GameCompatibilityCache
 import app.gamenative.utils.GameCompatibilityService
 import app.gamenative.utils.GpuGameStatsCache
@@ -201,6 +204,8 @@ internal suspend fun installMissingComponentsForConfig(
 
 abstract class BaseAppScreen {
     companion object {
+        private const val MAX_SHARED_LOG_BYTES = 4L * 1024 * 1024
+
         private const val WINDOWS_VR_ENABLED_EXTRA = "windowsVrEnabled"
         private val installDialogStates = mutableStateMapOf<String, app.gamenative.ui.component.dialog.state.MessageDialogState>()
         private val exportConfigRequests = mutableStateMapOf<String, Boolean>()
@@ -578,7 +583,7 @@ abstract class BaseAppScreen {
         context: Context,
         libraryItem: LibraryItem,
     ): AppMenuOption? {
-        if (!DiagnosticsLog.exists(context, libraryItem.appId)) return null
+        if (!DiagnosticsLog.exists(context, libraryItem.appId) && !SteamOnDemand.reportFile(context).exists()) return null
         return AppMenuOption(
             AppOptionMenuType.ShareDiagnostics,
             onClick = { shareDiagnostics(context, libraryItem) },
@@ -586,8 +591,23 @@ abstract class BaseAppScreen {
     }
 
     private fun shareDiagnostics(context: Context, libraryItem: LibraryItem) {
-        val file = DiagnosticsLog.file(context, libraryItem.appId)
-        if (!file.exists()) {
+        val file = File(context.cacheDir, "poe2_diagnose.txt")
+        val parts = listOf(
+            SteamOnDemand.reportFile(context),
+            DiagnosticsLog.file(context, libraryItem.appId),
+            DebugReportUtils.wineLogFile(context, libraryItem.appId),
+        ).filter { it.exists() }
+        file.outputStream().use { out ->
+            for (part in parts) {
+                out.write("\n##### ${part.name}\n".toByteArray())
+                part.inputStream().use { input ->
+                    input.skip((part.length() - MAX_SHARED_LOG_BYTES).coerceAtLeast(0))
+                    input.copyTo(out)
+                }
+            }
+            out.write("\n##### Letzte Ausgabe\n${GuestOutputTail.snapshot()}\n".toByteArray())
+        }
+        if (parts.isEmpty()) {
             SnackbarManager.show(context.getString(R.string.diagnostics_share_none))
             return
         }

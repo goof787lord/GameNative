@@ -1,12 +1,19 @@
 package app.gamenative.service.download
 
-import app.gamenative.service.store.StoreGames
-import app.gamenative.data.DepotInfo
-import app.gamenative.service.PicsAppInfo.resolveAppKeyValues
+import android.content.Context
+import android.content.Intent
 import app.gamenative.R
+import app.gamenative.data.DepotInfo
 import app.gamenative.data.DownloadInfo
+import app.gamenative.data.GameSource
 import app.gamenative.data.SteamApp
+import app.gamenative.service.PicsAppInfo.resolveAppKeyValues
 import app.gamenative.service.SteamService
+import app.gamenative.service.amazon.AmazonService
+import app.gamenative.service.epic.EpicService
+import app.gamenative.service.gog.GOGService
+import app.gamenative.service.ondemand.SteamOnDemand
+import app.gamenative.service.store.StoreGames
 import app.gamenative.utils.DepotManifestFiles
 import app.gamenative.utils.DownloadSpeedConfig
 import app.gamenative.utils.LocaleHelper
@@ -17,32 +24,31 @@ import `in`.dragonbra.javasteam.steam.cdn.Server
 import `in`.dragonbra.javasteam.steam.handlers.steamapps.PICSRequest
 import `in`.dragonbra.javasteam.steam.handlers.steamapps.SteamApps
 import `in`.dragonbra.javasteam.steam.handlers.steamcontent.SteamContent
+import `in`.dragonbra.javasteam.steam.steamclient.SteamClient
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
-import android.content.Context
-import android.content.Intent
-import app.gamenative.data.GameSource
-import app.gamenative.service.amazon.AmazonService
-import app.gamenative.service.epic.EpicService
-import app.gamenative.service.gog.GOGService
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.concurrent.Volatile
 
 /**
  * Single entry point for ALL store game downloads in GameNative.
@@ -199,6 +205,16 @@ object GameDownloadService {
             )
         }
 
+        if (SteamOnDemand.isSupported(appId, installDir)) {
+            installOnDemand(
+                installDir, resolvedDepots, steamClient, servers, mode, depotIdToIndex, downloadInfo,
+            )
+            return SteamRunOutcome(
+                depotsRun = resolvedDepots.size,
+                unavailableDepotIds = resolutions.filterIsInstance<DepotResolution.Unavailable>().map { it.depotId },
+            )
+        }
+
         // Files this app has patched (DRM): each has a backup sibling, so its bytes are NOT the
         // manifest's even when the old and new manifests agree on path, size and hash. Without this
         // list the update delta would trust a patched exe/dll, leave it on disk, and the cleanup
@@ -267,6 +283,55 @@ object GameDownloadService {
                 .filterIsInstance<DepotResolution.Unavailable>()
                 .map { it.depotId },
         )
+    }
+
+    /** The download servers Steam names for this account, or none without a connection. */
+    suspend fun cdnServers(): List<Server> {
+        val steamContent = SteamService.instance?.steamClient?.getHandler(SteamContent::class.java) ?: return emptyList()
+        return withTimeoutOrNull(CM_REQUEST_TIMEOUT_MS) { coroutineScope { resolveCdnServers(steamContent, this) } }.orEmpty()
+    }
+
+    private suspend fun installOnDemand(
+        installDir: String,
+        depots: List<ResolvedDepot>,
+        steamClient: SteamClient,
+        servers: List<Server>,
+        mode: SteamDownloadMode,
+        depotIdToIndex: Map<Int, Int>,
+        downloadInfo: DownloadInfo,
+    ) = withContext(Dispatchers.IO) {
+        val job = coroutineContext.job
+        var required = 1L
+        val done = AtomicLong()
+        val context = SteamService.instance?.applicationContext ?: throw DownloadFailedException("Steam service not available")
+        try {
+            SteamOnDemand.install(
+                context = context,
+                installDir = installDir,
+                requests = depots.map { SteamOnDemand.DepotRequest(it.depotId, it.gid, it.depotKey, it.requestCode) },
+                steamClient = steamClient,
+                servers = servers,
+                verify = mode == SteamDownloadMode.VERIFY,
+                onStart = { bytes ->
+                    required = bytes.coerceAtLeast(1L)
+                    SteamService.clearDepotKeyPrep(downloadInfo.gameId, owner = downloadInfo)
+                    // The run counts only what the game needs to start, from zero: kept files are checked again.
+                    downloadInfo.setTotalExpectedBytes(required)
+                    downloadInfo.initializeBytesDownloaded(0L)
+                },
+                onBytes = { _, bytes ->
+                    val fraction = (done.addAndGet(bytes).toFloat() / required).coerceIn(0f, 1f)
+                    downloadInfo.updateBytesDownloaded(bytes, System.currentTimeMillis())
+                    depotIdToIndex.values.forEach { downloadInfo.setProgress(fraction, it) }
+                },
+                isCancelled = { !job.isActive },
+            )
+        } catch (e: IOException) {
+            SteamOnDemand.log("FEHLER Installation: ${e.message}")
+            throw DownloadFailedException(e.message ?: "Download failed")
+        }
+        // Every program file matches the manifest now, so the saved originals of patched ones are stale.
+        SteamUtils.clearStaleDrmBackups(installDir)
     }
 
     /**

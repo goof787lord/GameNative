@@ -22,6 +22,7 @@ import app.gamenative.events.AndroidEvent
 import app.gamenative.inputcontrols.ControlProfileService
 import app.gamenative.service.DownloadService
 import app.gamenative.service.SteamService
+import app.gamenative.service.ondemand.SteamOnDemand
 import app.gamenative.service.amazon.AmazonConstants
 import app.gamenative.service.amazon.AmazonService
 import app.gamenative.service.epic.EpicConstants
@@ -969,7 +970,9 @@ object ContainerStorageManager {
         return (entry.status == Status.READY || entry.status == Status.NO_CONTAINER) &&
             entry.gameSource != null &&
             entry.gameSource != GameSource.CUSTOM_GAME &&
-            !entry.installPath.isNullOrBlank()
+            !entry.installPath.isNullOrBlank() &&
+            // A copy would turn placeholder files into files full of zeros.
+            !SteamOnDemand.isInstalled(entry.installPath)
     }
 
     private fun resolveTargetInstallRoot(context: Context, gameSource: GameSource, target: MoveTarget): String? {

@@ -2,6 +2,7 @@ package app.gamenative.gamefixes
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import app.gamenative.service.ondemand.RemoteSettings
 import app.gamenative.utils.IntentLaunchManager
 import com.winlator.container.Container
 import com.winlator.container.ContainerManager
@@ -39,6 +40,8 @@ class PathOfExile2FixTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         container = Container("STEAM_2694490").apply { rootDir = tempFolder.newFolder() }
+        mockkObject(RemoteSettings.Companion)
+        every { RemoteSettings.load(any(), any()) } returns null
     }
 
     @After

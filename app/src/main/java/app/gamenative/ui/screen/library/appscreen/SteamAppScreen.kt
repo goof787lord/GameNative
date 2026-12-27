@@ -60,6 +60,7 @@ import app.gamenative.launch.BaseAppResolver
 import app.gamenative.service.ActiveGameRegistry
 import app.gamenative.service.DownloadService
 import app.gamenative.service.SteamService
+import app.gamenative.service.ondemand.SteamOnDemand
 import app.gamenative.service.SteamService.Companion.getAppDirPath
 import app.gamenative.service.download.SteamDownloadMode
 import app.gamenative.service.ea.EaLaunchSupport
@@ -1280,10 +1281,17 @@ class SteamAppScreen : BaseAppScreen() {
                     Timber.i("There are ${depots.size} depots belonging to ${libraryItem.appId}")
                     val branch = SteamService.getInstalledApp(gameId)?.branch ?: "public"
                     val availableBytes = StorageUtils.getAvailableSpaceForUncreatedPath(SteamService.getAppDirPath(gameId))
-                    val downloadBytes = depots.values.sumOf {
-                        SteamUtils.getDownloadBytes(it.manifests[branch])
+                    val onDemand = SteamOnDemand.isSupported(gameId, SteamService.getAppDirPath(gameId))
+                    val downloadBytes = if (onDemand) {
+                        SteamOnDemand.DOWNLOAD_BYTES
+                    } else {
+                        depots.values.sumOf { SteamUtils.getDownloadBytes(it.manifests[branch]) }
                     }
-                    val installBytes = depots.values.sumOf { it.manifests[branch]?.size ?: 0 }
+                    val installBytes = if (onDemand) {
+                        SteamOnDemand.INSTALL_BYTES
+                    } else {
+                        depots.values.sumOf { it.manifests[branch]?.size ?: 0 }
+                    }
                     InstallSizeInfo(
                         downloadSize = StorageUtils.formatBinarySize(downloadBytes),
                         installSize = StorageUtils.formatBinarySize(installBytes),
